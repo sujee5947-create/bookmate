@@ -1,9 +1,10 @@
 # Supabase 무료 플랜 자동 일시정지(7일 비활성) 방지용 ping
+# keep_alive() RPC 함수를 호출해 DB에 실제 쓰기 활동을 남김 (HTTP 200일 때만 성공)
 name: Supabase Keep-Alive
 
 on:
   schedule:
-    - cron: "0 0 */3 * *"   # 3일마다 UTC 00:00 (한국시간 오전 9시)
+    - cron: "0 0 */2 * *"   # 2일마다 UTC 00:00 (한국시간 오전 9시, GitHub 지연 대비 여유)
   workflow_dispatch:         # Actions 탭에서 수동 실행(테스트)용
 
 jobs:
@@ -12,19 +13,19 @@ jobs:
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-      PING_TABLE: books
     steps:
-      - name: Ping Supabase database
+      - name: Ping Supabase database (keep_alive RPC)
         run: |
-          body=$(curl -s -w "\n%{http_code}" \
-            "$SUPABASE_URL/rest/v1/$PING_TABLE?select=*&limit=1" \
-            -H "apikey: $SUPABASE_ANON_KEY")
+          body=$(curl -sS --retry 3 --retry-delay 10 -w "\n%{http_code}" \
+            -X POST "$SUPABASE_URL/rest/v1/rpc/keep_alive" \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{}')
           status=$(echo "$body" | tail -n1)
           echo "HTTP status: $status"
           echo "$body" | head -n -1 | head -c 300; echo
-          # 200: 정상 / 42501: DB가 쿼리를 받고 권한 거부(비로그인 차단 정책) → DB 활동으로 충분
-          if [ "$status" -lt 400 ] || echo "$body" | grep -q '42501'; then
-            echo "Ping OK — DB에 요청 도달"
+          if [ "$status" = "200" ]; then
+            echo "Ping OK — keep_alive 기록 완료"
           else
-            echo "Ping 실패 — URL/키를 확인하세요"; exit 1
+            echo "Ping 실패 — 프로젝트가 일시정지됐거나 URL/키/함수를 확인하세요"; exit 1
           fi
